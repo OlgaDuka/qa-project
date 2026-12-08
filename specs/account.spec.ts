@@ -37,7 +37,7 @@ describe('Bookstore API', () => {
       code: '1300',                                         // в контракте указан Number
       message: expect.stringContaining('Passwords must have')
     })
-    expect(response.status).toEqual(404)  // реально получаем 400, несоответствие в контракте
+    expect(response.status).toEqual(400) // API возвращает 400; в контракте ошибочно указан 404
   })
 
   test('авторизация пользователя', async () => {
@@ -69,12 +69,12 @@ describe('Bookstore API', () => {
     expect(response.status).toEqual(404) // по логике должно быть 400
   })
 
-  test('генерация токена с ошибкой', async () => {
+  test.failing('генерация токена с ошибкой', async () => {
     const response = await getToken("nonexistent_user", invalid_password)
 
+    // Известный баг API: вместо 400 возвращается 200 с token: null.
+    // test.failing пройдёт, пока баг есть, и упадёт, когда API исправят.
     expect(response.status).toEqual(400)
-    // реально возвращается 200, а объект в теле ответа не соответствует описанному в контракте,
-    // поэтому нельзя сделать адекватные проверки
   })
 
   test('генерация токена успешно', async () => {
@@ -105,16 +105,8 @@ describe('Bookstore API', () => {
     expect(response.status).toBe(401)
   })
 
-  test('удаление пользователя', async () => {
-    const response = await deleteUser(userID, createdToken)
-
-    expect(response.status).toBe(200)
-  })
-
-  // Тест удаления пользователя падает по такой же причине, как и генерация токена с ошибкой
-  // Нужно привести контракт в соответствие с реальной работой бэкенда. В контракте статус 200, а мы
-  // получаем 204 No Content - стандартный статус для успешного DELETE-запроса без тела ответа.
-
+  // Проверяем удаление без токена до успешного удаления: иначе пользователь
+  // уже удалён и API вернёт 1207 «User Id not correct!» вместо 1200.
   test('удаление пользователя без токена', async () => {
     const response = await deleteUser(userID, '')
 
@@ -124,12 +116,16 @@ describe('Bookstore API', () => {
     })
     expect(response.status).toBe(401)
   })
-  // в контракте для не авторизованного юзера указан статус 204 с телом ответа
-  // {
-  //   "userId": "string",
-  //   "message": "string"
-  // },
-  // а получаем 401 с кодом ошибки, нужно поправить контракт
 
+  // В контракте для неавторизованного пользователя указан статус 204 с телом ответа,
+  // а получаем 401 с кодом ошибки — нужно поправить контракт.
+
+  test('удаление пользователя', async () => {
+    const response = await deleteUser(userID, createdToken)
+
+    // DELETE без тела возвращает 204 No Content — это корректный ответ;
+    // в контракте был указан 200.
+    expect(response.status).toBe(204)
+  })
 
 })

@@ -28,6 +28,10 @@ const config = {
   // @faker-js/faker поставляется как ESM, поэтому его нужно трансформировать
   transformIgnorePatterns: ['/node_modules/(?!(.*@faker-js.*))'],
 
+  // Самотесты скрипта уведомлений запускаются Node test runner (npm run test:notifier),
+  // а не Jest: это ESM-файл со встроенным node:test.
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/scripts/'],
+
   // Репортёры: обычный вывод в консоль + HTML-отчёт.
   // Без явного "default" Jest заменил бы стандартный репортёр на кастомные.
   reporters: [
