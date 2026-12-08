@@ -73,6 +73,13 @@ jobs:
       - name: Запустить тесты
         id: tests
         continue-on-error: true
+        env:
+          # В CI нет и не должно быть .env: значения приходят из GitHub Secrets/Variables.
+          # dotenv не перезаписывает уже заданные переменные окружения.
+          BASE_URL: ${{ vars.BASE_URL || 'https://bookstore.demoqa.com' }}
+          USERNAME: ${{ secrets.USERNAME }}
+          PASSWORD: ${{ secrets.PASSWORD }}
+          INVALID_PASSWORD: ${{ vars.INVALID_PASSWORD || '12345678' }}
         run: npm run test:ci
 
       - name: Подготовить HTML-отчёт для GitHub Pages

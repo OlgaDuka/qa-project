@@ -52,6 +52,14 @@ function shorten(value, maxLength) {
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
 }
 
+/** Возвращает текст ошибки вместе с причиной (например, DNS/ECONNRESET). */
+function describeError(error) {
+  if (!(error instanceof Error)) return String(error)
+  const cause = error.cause
+  const causeMessage = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
+  return causeMessage && !error.message.includes(causeMessage) ? `${error.message} (${causeMessage})` : error.message
+}
+
 /** Приводит id темы к числу, если это возможно. */
 function toThreadId(value) {
   const number = Number(value)
@@ -255,21 +263,27 @@ async function telegramRequest({ apiBase, token, method, payload, headers, fetch
     const description = data?.description ?? shorten(raw, 200)
     const error = new Error(`Telegram API ${method}: HTTP ${response.status}${description ? ` — ${description}` : ''}`)
     error.retryAfter = data?.parameters?.retry_after
+    error.status = response.status
     throw error
   }
-  return data.result
+  return data?.result
 }
 
-/** Повторяет запрос при 429 Too Many Requests. */
+/** Повторяет запрос при 429 Too Many Requests и временных сетевых ошибках. */
 async function requestWithRetry(request, { logger, attempts = 3 }) {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await request()
     } catch (error) {
-      const retryAfter = Number(error.retryAfter)
-      if (attempt >= attempts || !Number.isFinite(retryAfter) || retryAfter <= 0) throw error
-      const delayMs = Math.min(retryAfter, 30) * 1000
-      logger.warn(`Telegram ограничил частоту запросов, повтор через ${delayMs / 1000} с`)
+      const retryAfter = Number(error?.retryAfter)
+      const isRateLimit = Number.isFinite(retryAfter) && retryAfter > 0
+      const isNetworkError = error?.name === 'TypeError' || Boolean(error?.cause)
+      const isServerError = Number(error?.status) >= 500
+      if (attempt >= attempts || (!isRateLimit && !isNetworkError && !isServerError)) throw error
+
+      const delayMs = isRateLimit ? Math.min(retryAfter, 30) * 1000 : Math.min(1000 * 2 ** (attempt - 1), 8000)
+      const reason = isRateLimit ? 'ограничение частоты' : isServerError ? 'ошибка сервера Telegram' : 'сетевая ошибка'
+      logger.warn(`Telegram: ${reason} (${error.message}), повтор ${attempt + 1}/${attempts} через ${delayMs / 1000} с`)
       await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs))
     }
   }
@@ -397,7 +411,7 @@ export async function notify({ env = process.env, fetchImpl = globalThis.fetch, 
         )
         documentSent = true
       } catch (error) {
-        documentError = error.message
+        documentError = describeError(error)
         logger.warn(`::warning::Не удалось отправить HTML-отчёт: ${documentError}`)
       }
     }
@@ -413,7 +427,7 @@ export async function notify({ env = process.env, fetchImpl = globalThis.fetch, 
 const entryPoint = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : ''
 if (entryPoint && entryPoint === import.meta.url) {
   notify().catch((error) => {
-    console.error(`::error::${error instanceof Error ? error.message : String(error)}`)
+    console.error(`::error::${describeError(error)}`)
     process.exitCode = 1
   })
 }

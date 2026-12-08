@@ -14,7 +14,7 @@ function createFixture(t) {
   t.after(() => rmSync(directory, { recursive: true, force: true }))
 
   const reportPath = join(directory, 'jest-html-report.html')
-  writeFileSync(reportPath, '<html><body>отчёт</body></html>', 'utf8')
+  writeFileSync(reportPath, '<html lang="ru"><body>отчёт</body></html>', 'utf8')
 
   const summaryPath = join(directory, 'jest-results.json')
   writeFileSync(
@@ -109,7 +109,7 @@ test('отправляет сообщение и HTML-отчёт докумен�
   assert.equal(form.get('chat_id'), '-1001234567890')
   const document = form.get('document')
   assert.equal(document.name, 'jest-html-report.html')
-  assert.equal(await document.text(), '<html><body>отчёт</body></html>')
+  assert.equal(await document.text(), '<html lang="ru"><body>отчёт</body></html>')
   assert.match(form.get('caption'), /HTML-отчёт/)
 
   const savedSummary = readFileSync(stepSummary, 'utf8')
