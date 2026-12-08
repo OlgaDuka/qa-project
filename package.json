@@ -15,6 +15,9 @@
     "lint": "eslint . --fix",
     "pretest": "node -e \"require('node:fs').rmSync('allure-results', { recursive: true, force: true })\"",
     "test": "jest",
+    "pretest:ci": "node -e \"const fs = require('node:fs'); fs.rmSync('allure-results', { recursive: true, force: true }); fs.mkdirSync('reports', { recursive: true })\"",
+    "test:ci": "jest --ci --json --outputFile=reports/jest-results.json",
+    "test:notifier": "node --test scripts/telegram-notify.test.mjs",
     "allure:clean": "node -e \"for (const dir of ['allure-results', 'allure-report']) require('node:fs').rmSync(dir, { recursive: true, force: true })\"",
     "allure:generate": "allure generate ./allure-results --clean",
     "allure:open": "allure open ./allure-report"

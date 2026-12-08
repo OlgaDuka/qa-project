@@ -94,6 +94,8 @@ npm run allure:open       # поднять локальный сервер и о
 | Скрипт                    | Что делает                                                   |
 | ------------------------- | ------------------------------------------------------------ |
 | `npm test`                | запуск Jest: консоль + HTML-отчёт + результаты для Allure    |
+| `npm run test:ci`         | Jest для CI: HTML-отчёт + `reports/jest-results.json`        |
+| `npm run test:notifier`   | самотесты скрипта уведомлений Telegram                       |
 | `npm run type-check`      | проверка типов TypeScript (`tsc --noEmit`)                   |
 | `npm run build`           | сборка приложения в `dist/` (`tsc -p tsconfig.build.json`)   |
 | `npm start`               | сборка и запуск `dist/main.js`                               |
@@ -103,6 +105,84 @@ npm run allure:open       # поднять локальный сервер и о
 | `npm run lint`            | ESLint с автоисправлением                                    |
 | `npm run lint:ci`         | ESLint без изменений файлов                                  |
 
+## CI в GitHub Actions
+
+Пайплайн описан в `.github/workflows/ci.yml` и запускается:
+
+- на push в `master` и `cicd1`;
+- на pull request в `master`;
+- вручную через **Actions → CI → Run workflow**.
+
+Ветка `cicd1` после слияния в `master` не удаляется: она остаётся в проекте,
+и пайплайн продолжает запускаться на push в неё. Workflow сам ветки не удаляет —
+при мердже pull request просто не нажимайте **Delete branch** и проверьте, что
+в настройках репозитория не включено автоматическое удаление head-веток.
+
+| Job             | Что делает                                                              |
+| --------------- | ----------------------------------------------------------------------- |
+| `quality`       | `npm ci`, самотесты notifier, ESLint, `tsc --noEmit`                    |
+| `test`          | `npm run test:ci`: Jest, HTML-отчёт, JSON-сводка, Allure и покрытие     |
+| `deploy_report` | публикует HTML-отчёт на GitHub Pages при push в `master`                |
+| `notify`        | отправляет сводку и HTML-отчёт в Telegram                               |
+
+HTML-отчёт и уведомление собираются даже при упавших тестах: шаг тестов помечен
+`continue-on-error`, а публикация и уведомление выполняются с `if: always()`.
+Сам job `test` при этом падает — красный статус честно показывает, что тесты
+не прошли. Отчёт всегда доступен в артефактах запуска (`jest-report`), а на
+`master` ещё и на GitHub Pages.
+
+### Telegram-бот
+
+1. Создайте бота у [@BotFather](https://t.me/BotFather): команда `/newbot`,
+   затем скопируйте токен вида `123456789:AA...`.
+2. Добавьте бота в чат: в группу — участником, в канал — администратором
+   с правом публикации.
+3. Напишите боту сообщение и узнайте `chat_id`:
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` → поле
+   `result[].message.chat.id`. У групп id отрицательный, у супергрупп
+   начинается с `-100`. Вместо id можно указать `@username` публичного канала.
+4. В GitHub откройте **Settings → Secrets and variables → Actions** и добавьте:
+   - `TELEGRAM_BOT_TOKEN` — токен бота (Secret);
+   - `TELEGRAM_CHAT_ID` — id чата (Secret);
+   - `TELEGRAM_MESSAGE_THREAD_ID` — id темы в супергруппе (Secret, необязательно);
+   - `NOTIFY_ON` — `always` (по умолчанию) или `failure` (Variable, необязательно).
+5. Токен не коммитьте: `.env` уже в `.gitignore`, а workflow читает только секреты.
+
+Если секреты не заданы (например, в PR из форка), шаг уведомления пропускается
+без ошибки — CI не падает из-за отсутствия доступа к Telegram.
+
+### GitHub Pages
+
+В **Settings → Pages → Build and deployment** выберите
+**Source: GitHub Actions**. После первого push в `master` отчёт будет доступен
+по адресу `https://<username>.github.io/qa-project/`, и эта ссылка попадёт
+в уведомление. Публикация выполняется отдельным job'ом `deploy_report`
+и не блокирует тесты.
+
+### Проверка уведомления локально
+
+Посмотреть текст сообщения, не отправляя его:
+
+```powershell
+$env:DRY_RUN = '1'
+$env:TEST_OUTCOME = 'failure'
+$env:QUALITY_OUTCOME = 'success'
+node scripts/telegram-notify.mjs
+```
+
+Отправить реальное сообщение:
+
+```powershell
+$env:TELEGRAM_BOT_TOKEN = '<токен>'
+$env:TELEGRAM_CHAT_ID = '<chat_id>'
+node scripts/telegram-notify.mjs
+```
+
+Скрипт также понимает `TELEGRAM_API_BASE`, `REPORT_PATH`, `SUMMARY_PATH`,
+`PAGES_URL` и `NOTIFY_ON`. По умолчанию он берёт
+`reports/jest-html-report.html` и `reports/jest-results.json`, поэтому перед
+запуском выполните `npm run test:ci`.
+
 ## Структура
 
 - `src/` — функции, которые тестируются юнит-тестами (`.ts`);
@@ -110,6 +190,8 @@ npm run allure:open       # поднять локальный сервер и о
 - `specs/` — API-тесты Bookstore (демо-стенд `bookstore.demoqa.com`);
 - `framework/` — конфигурация, фикстуры, типы и сервисы для API-тестов;
 - `typings/` — локальные декларации типов для сторонних пакетов;
+- `scripts/telegram-notify.mjs` — уведомление в Telegram и отправка HTML-отчёта;
+- `.github/workflows/ci.yml` — CI: тесты, артефакты, GitHub Pages, Telegram;
 - `jest.config.js` — конфигурация Jest и репортёров;
 - `tsconfig.json`, `tsconfig.build.json` — настройки TypeScript.
 
