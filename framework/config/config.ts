@@ -1,6 +1,8 @@
 import dotenv from 'dotenv'
 
-dotenv.config()
+// quiet: true убирает служебную строку dotenv «injected env (...) from .env»,
+// которую Jest иначе показывает как console.error в HTML-отчёте.
+dotenv.config({ quiet: true })
 
 /**
  * Настройки, получаемые из переменных окружения (файл .env)
@@ -20,7 +22,9 @@ const config: AppConfig = {
   baseUrl: process.env.BASE_URL ?? '',
   userName: process.env.USERNAME ?? '',
   current_password: process.env.PASSWORD ?? '',
-  invalid_password: process.env.INVALID_PASSWORD,
+  // Значение по умолчанию нужно, чтобы негативные тесты работали и без .env:
+  // с пустым паролем API отвечает 1200 «UserName and Password required».
+  invalid_password: process.env.INVALID_PASSWORD ?? '12345678',
 }
 
 export default config

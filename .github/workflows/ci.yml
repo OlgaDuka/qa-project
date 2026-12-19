@@ -1,0 +1,183 @@
+name: CI
+
+# Пайплайн запускается на push в master и в рабочую ветку cicd1, на pull request
+# в master и вручную из вкладки Actions. Ветка cicd1 после слияния в master
+# остаётся в проекте, workflow продолжает на неё реагировать.
+on:
+  push:
+    branches:
+      - master
+      - cicd1
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+# Новый push в ту же ветку отменяет предыдущий незавершённый запуск.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint и типы
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Установить зависимости
+        run: npm ci
+
+      - name: Проверить скрипт уведомлений
+        run: npm run test:notifier
+
+      - name: ESLint
+        run: npm run lint:ci
+
+      - name: Проверка типов TypeScript
+        run: npm run type-check
+
+  test:
+    name: Jest и HTML-отчёт
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      report_ready: ${{ steps.stage_report.outcome }}
+      tests_outcome: ${{ steps.tests.outcome }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Установить зависимости
+        run: npm ci
+
+      # continue-on-error позволяет собрать отчёт и отправить уведомление,
+      # даже если часть тестов упала. Статус job'а выставляется отдельным шагом ниже.
+      - name: Запустить тесты
+        id: tests
+        continue-on-error: true
+        env:
+          # В CI нет и не должно быть .env: значения приходят из GitHub Secrets/Variables.
+          # dotenv не перезаписывает уже заданные переменные окружения.
+          BASE_URL: ${{ vars.BASE_URL || 'https://bookstore.demoqa.com' }}
+          USERNAME: ${{ secrets.USERNAME }}
+          PASSWORD: ${{ secrets.PASSWORD }}
+          INVALID_PASSWORD: ${{ vars.INVALID_PASSWORD || '12345678' }}
+        run: npm run test:ci
+
+      - name: Подготовить HTML-отчёт для GitHub Pages
+        id: stage_report
+        if: always() && hashFiles('reports/jest-html-report.html') != ''
+        run: |
+          mkdir -p pages
+          cp reports/jest-html-report.html pages/index.html
+
+      - name: Загрузить отчёт в артефакты
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jest-report
+          path: |
+            reports/jest-html-report.html
+            reports/jest-results.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Загрузить данные Allure и покрытие
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-artifacts
+          path: |
+            allure-results/
+            coverage/lcov-report/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Загрузить артефакт GitHub Pages
+        if: always() && steps.stage_report.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      # Job падает, если упали тесты, но только после публикации отчёта
+      # и отправки уведомления.
+      - name: Провалить job при упавших тестах
+        if: steps.tests.outcome == 'failure'
+        run: exit 1
+
+  deploy_report:
+    name: GitHub Pages
+    needs: test
+    # Отчёт публикуется даже при упавших тестах, если он успел собраться.
+    if: always() && needs.test.outputs.report_ready == 'success' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опубликовать HTML-отчёт
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  notify:
+    name: Уведомление в Telegram
+    needs:
+      - quality
+      - test
+      - deploy_report
+    # Уведомляем и при падении, но не при отменённом запуске.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Скачать HTML-отчёт из артефактов
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: jest-report
+          path: reports
+
+      - name: Отправить уведомление
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MESSAGE_THREAD_ID: ${{ secrets.TELEGRAM_MESSAGE_THREAD_ID }}
+          TELEGRAM_API_BASE: ${{ vars.TELEGRAM_API_BASE || 'https://api.telegram.org' }}
+          TEST_OUTCOME: ${{ needs.test.outputs.tests_outcome }}
+          TEST_JOB_STATUS: ${{ needs.test.result }}
+          QUALITY_OUTCOME: ${{ needs.quality.result }}
+          DEPLOY_OUTCOME: ${{ needs.deploy_report.result }}
+          PAGES_URL: ${{ needs.deploy_report.outputs.page_url }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message || github.event.pull_request.title || '' }}
+          NOTIFY_ON: ${{ vars.NOTIFY_ON || 'always' }}
+        run: node scripts/telegram-notify.mjs
